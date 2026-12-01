@@ -1,0 +1,45 @@
+[Unit]
+Description=Authmon agent (forwards sshd login events)
+Documentation=https://github.com/authmon/agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/authmon-agent run
+User=authmon-agent
+Group=authmon-agent
+# read the journal (systemd-journal) and /var/log/auth.log (adm)
+SupplementaryGroups=systemd-journal adm
+StateDirectory=authmon-agent
+StateDirectoryMode=0700
+Restart=always
+RestartSec=5
+
+# hardening: the agent only reads logs, writes its state dir and talks HTTPS
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

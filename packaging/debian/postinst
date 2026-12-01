@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  if ! getent passwd authmon-agent >/dev/null; then
+    adduser --system --no-create-home --home /var/lib/authmon-agent --group authmon-agent >/dev/null
+  fi
+fi
+#DEBHELPER#

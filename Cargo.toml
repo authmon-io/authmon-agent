@@ -1,0 +1,46 @@
+[package]
+name = "authmon-agent"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Sends sshd authentication events from Linux servers to Authmon"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/authmon/agent"
+readme = "README.md"
+keywords = ["ssh", "security", "monitoring", "journald", "syslog"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# .deb via `cargo deb --target <triple>` (cargo-deb)
+[package.metadata.deb]
+maintainer = "Authmon <hello@authmon.io>"
+section = "admin"
+priority = "optional"
+depends = "systemd"
+extended-description = "Reads sshd authentication events from journald or /var/log/auth.log and sends them to Authmon over HTTPS. Runs as an unprivileged, sandboxed systemd service."
+assets = [
+  ["target/release/authmon-agent", "usr/bin/", "755"],
+  ["README.md", "usr/share/doc/authmon-agent/", "644"],
+]
+maintainer-scripts = "packaging/debian/"
+systemd-units = { unit-name = "authmon-agent", unit-scripts = "packaging/", enable = false, start = false }
+
+# .rpm via `cargo generate-rpm --target <triple>` (cargo-generate-rpm)
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/authmon-agent", dest = "/usr/bin/authmon-agent", mode = "755" },
+  { source = "packaging/authmon-agent.service", dest = "/usr/lib/systemd/system/authmon-agent.service", mode = "644" },
+  { source = "README.md", dest = "/usr/share/doc/authmon-agent/README.md", mode = "644", doc = true },
+]
+post_install_script = "getent passwd authmon-agent >/dev/null || useradd --system --no-create-home --home-dir /var/lib/authmon-agent --shell /sbin/nologin --user-group authmon-agent; systemctl daemon-reload >/dev/null 2>&1 || true"

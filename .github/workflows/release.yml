@@ -1,0 +1,61 @@
+name: Release
+# Push a tag v0.1.0 -> static binaries (x86_64, aarch64), .deb, .rpm,
+# install.sh and SHA256SUMS on a GitHub release (draft; publish by hand).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+      NAME: authmon-agent-${{ matrix.arch }}-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - name: Tools (zig for cross-linking, packagers)
+        run: |
+          pip install ziglang
+          cargo install --locked cargo-zigbuild cargo-deb cargo-generate-rpm
+      - run: cargo zigbuild --release --target "$TARGET"
+      - name: Package
+        run: |
+          mkdir -p "dist/$NAME"
+          cp "target/$TARGET/release/authmon-agent" packaging/authmon-agent.service README.md LICENSE-MIT LICENSE-APACHE "dist/$NAME/"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          cargo deb --no-build --no-strip --target "$TARGET" --output dist/
+          cargo generate-rpm --target "$TARGET" --output dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cp packaging/install.sh dist/
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/*
