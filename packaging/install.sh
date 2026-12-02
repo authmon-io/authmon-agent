@@ -2,7 +2,7 @@
 # Installs authmon-agent from the GitHub release, enrolls this server and
 # starts the service.
 #
-#   curl -fsSL https://github.com/authmon/agent/releases/latest/download/install.sh \
+#   curl -fsSL https://github.com/michaelb87/authmon-agent/releases/latest/download/install.sh \
 #     | sudo sh -s -- <group-token>
 #
 # Env: AUTHMON_URL (default https://app.authmon.io), AUTHMON_AGENT_VERSION
@@ -13,9 +13,9 @@ TOKEN="${1:-${AUTHMON_GROUP_TOKEN:-}}"
 URL="${AUTHMON_URL:-https://app.authmon.io}"
 VERSION="${AUTHMON_AGENT_VERSION:-latest}"
 if [ "$VERSION" = latest ]; then
-  BASE="${AUTHMON_AGENT_BASE:-https://github.com/authmon/agent/releases/latest/download}"
+  BASE="${AUTHMON_AGENT_BASE:-https://github.com/michaelb87/authmon-agent/releases/latest/download}"
 else
-  BASE="${AUTHMON_AGENT_BASE:-https://github.com/authmon/agent/releases/download/v$VERSION}"
+  BASE="${AUTHMON_AGENT_BASE:-https://github.com/michaelb87/authmon-agent/releases/download/v$VERSION}"
 fi
 
 die() { echo "authmon-agent install: $*" >&2; exit 1; }

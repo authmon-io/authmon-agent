@@ -20,7 +20,7 @@ In the Authmon dashboard, open your group and choose **Connect**. Copy the
 group token (`amt_…`), then on the server:
 
 ```sh
-curl -fsSL https://github.com/authmon/agent/releases/latest/download/install.sh \
+curl -fsSL https://github.com/michaelb87/authmon-agent/releases/latest/download/install.sh \
   | sudo sh -s -- amt_your_group_token
 ```
 
@@ -34,7 +34,7 @@ The script:
 Read it first if you like: [`packaging/install.sh`](packaging/install.sh).
 
 Packages are available too: `.deb` and `.rpm` on the
-[releases page](https://github.com/authmon/agent/releases). After installing a
+[releases page](https://github.com/michaelb87/authmon-agent/releases). After installing a
 package, enroll the server and start the service:
 
 ```sh
