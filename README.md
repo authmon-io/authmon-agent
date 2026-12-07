@@ -26,12 +26,23 @@ curl -fsSL https://github.com/michaelb87/authmon-agent/releases/latest/download/
 
 The script:
 
-1. downloads the static binary for your CPU and checks its SHA-256;
+1. downloads the static binary for your CPU and checks its SHA-256 (and, if `cosign` is installed, the Sigstore signature of the checksum file; set `AUTHMON_REQUIRE_SIGNATURE=1` to refuse to install without it);
 2. creates the `authmon-agent` system user;
 3. installs the systemd unit;
 4. enrolls the server and starts the agent.
 
-Read it first if you like: [`packaging/install.sh`](packaging/install.sh).
+Read it first if you like: [`packaging/install.sh`](packaging/install.sh). Running it again is
+safe: it updates the agent and enrolls the server again under the same name. If two servers
+share a host name, give the second one `AUTHMON_HOSTNAME=<unique name>`.
+
+To check a release by hand: download `SHA256SUMS` and `SHA256SUMS.sigstore.json` from it and run
+
+```sh
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/michaelb87/authmon-agent/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
 
 Packages are available too: `.deb` and `.rpm` on the
 [releases page](https://github.com/michaelb87/authmon-agent/releases). After installing a
@@ -54,7 +65,10 @@ authmon-agent --version
 The group token is used once, for enrollment. The agent stores only the per-host token it
 gets back, in `/etc/authmon-agent/agent.conf` (mode 0640, `root:authmon-agent`).
 `--replace` re-enrolls a reinstalled machine under the same name and revokes the old
-token.
+token, but only from the address the old host enrolled from; from another address the
+server answers 409 (pick another `--hostname`, or revoke the old host in the dashboard).
+Enrolling again keeps what is already in `agent.conf` (`url`, `source`, `ca_file`,
+`state_dir`) unless a flag says otherwise. The server URL must be `https://`.
 
 State lives in `/var/lib/authmon-agent`: the read position and the spool, which is
 capped at 100 MiB.
@@ -77,6 +91,7 @@ can't send events in another host's name.
 | Token theft from the server | The host token can only submit events for its own host. Revoke it in the dashboard. The group token is never stored. |
 | Network attacker | HTTPS only, with rustls and the Mozilla root store, or a pinned CA (`ca_file=`). There is no plaintext fallback. |
 | Compromised agent process | It runs as user `authmon-agent`: no capabilities, `ProtectSystem=strict`, `NoNewPrivileges`, a syscall filter, and write access to its state directory only. |
+| Group token leaked | It can enroll new hosts, but it cannot revoke or replace an existing host from another address, and the group's Allowed senders list applies to the agent API as well. |
 | Replayed or duplicated batches | Each batch has a random id, and the server ignores repeats for 7 days. |
 | Server outage | Events wait in the disk spool, and retries back off with jitter. |
 

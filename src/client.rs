@@ -52,6 +52,7 @@ struct EventsRequest<'a> {
 
 impl Client {
     pub fn new(base: &str, token: &str, ca_file: Option<&Path>) -> Result<Client, String> {
+        check_url(base)?;
         let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
@@ -133,6 +134,29 @@ impl Client {
     }
 }
 
+/// The tokens travel in the `Authorization` header, so the server must be `https://`. Plain
+/// `http://` is accepted only for a server on this machine (tests, a local proxy).
+fn check_url(base: &str) -> Result<(), String> {
+    if base.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = base.strip_prefix("http://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+        let name = if host.starts_with('[') {
+            host.split(']').next().map_or(host, |h| &h[1..])
+        } else {
+            host.split(':').next().unwrap_or(host)
+        };
+        if matches!(name, "localhost" | "127.0.0.1" | "::1") {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "the server URL must start with https:// (got {base}); the agent's tokens must not travel in clear text"
+    ))
+}
+
 fn classify(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Outcome {
     let mut resp = match result {
         Ok(r) => r,
@@ -151,13 +175,26 @@ fn classify(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Ou
 
     match status {
         200..=299 => Outcome::Accepted,
-        401 | 403 => Outcome::Unauthorized,
+        401 => Outcome::Unauthorized,
+        403 => blocked(&mut resp),
         408 | 429 | 500..=599 => Outcome::Retry(retry_after),
+        // the plan's host limit (402) or the group's "Allowed senders" (403 with a message):
+        // nothing is wrong with the token, so keep the batch and try again in a while
+        402 => blocked(&mut resp),
         _ => {
             let body = resp.body_mut().read_to_string().unwrap_or_default();
             Outcome::Rejected(format!("HTTP {status}: {}", server_message(&body)))
         }
     }
+}
+
+fn blocked(resp: &mut ureq::http::Response<ureq::Body>) -> Outcome {
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    eprintln!(
+        "warning: the server won't take events now: {}; keeping them and trying again in 5 min",
+        server_message(&body)
+    );
+    Outcome::Retry(Some(Duration::from_secs(300)))
 }
 
 fn server_message(body: &str) -> String {
@@ -169,4 +206,22 @@ fn server_message(body: &str) -> String {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| body.chars().take(200).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_or_a_local_server() {
+        assert!(check_url("https://app.authmon.io").is_ok());
+        assert!(check_url("http://127.0.0.1:4000").is_ok());
+        assert!(check_url("http://localhost").is_ok());
+        assert!(check_url("http://[::1]:4000/x").is_ok());
+        assert!(check_url("http://app.authmon.io").is_err());
+        assert!(check_url("http://127.0.0.1.evil.test").is_err());
+        assert!(check_url("http://localhost@evil.test").is_err());
+        assert!(check_url("ftp://x").is_err());
+        assert!(check_url("app.authmon.io").is_err());
+    }
 }

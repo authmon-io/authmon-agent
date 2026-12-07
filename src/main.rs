@@ -130,9 +130,16 @@ fn enroll(args: &[String]) -> Result<(), String> {
         return Err("that is not a group token (they start with amt_)".into());
     }
 
+    // Enrolling again (a re-run of the installer, a new host token) keeps what was set by hand in
+    // the existing file: server, log source, CA file, state directory. A flag overrides it.
+    let path = config_path(&opts);
+    let before = Config::load(&path).ok();
+
     let url = opts
         .value("--url")
-        .unwrap_or(config::DEFAULT_URL)
+        .map(str::to_string)
+        .or_else(|| before.as_ref().map(|c| c.url.clone()))
+        .unwrap_or_else(|| config::DEFAULT_URL.to_string())
         .trim_end_matches('/')
         .to_string();
     let hostname = opts
@@ -140,12 +147,23 @@ fn enroll(args: &[String]) -> Result<(), String> {
         .map(str::to_string)
         .unwrap_or_else(local_hostname);
     let source = match opts.value("--source") {
-        None | Some("auto") => Source::Auto,
+        None => before
+            .as_ref()
+            .map(|c| c.source.clone())
+            .unwrap_or(Source::Auto),
+        Some("auto") => Source::Auto,
         Some("journal") => Source::Journal,
         Some(s) if s.starts_with("file:") => Source::File(PathBuf::from(&s[5..])),
         Some(s) => return Err(format!("unknown source: {s}")),
     };
-    let ca_file = opts.value("--ca-file").map(PathBuf::from);
+    let ca_file = opts
+        .value("--ca-file")
+        .map(PathBuf::from)
+        .or_else(|| before.as_ref().and_then(|c| c.ca_file.clone()));
+    let state_dir = before
+        .as_ref()
+        .map(|c| c.state_dir.clone())
+        .unwrap_or_else(|| PathBuf::from(config::DEFAULT_STATE_DIR));
 
     let client = Client::new(&url, &token, ca_file.as_deref())?;
     let resp = client.enroll(&EnrollRequest {
@@ -155,13 +173,12 @@ fn enroll(args: &[String]) -> Result<(), String> {
         replace: opts.has("--replace"),
     })?;
 
-    let path = config_path(&opts);
     Config {
         url,
         host_token: resp.host_token,
         hostname: resp.hostname.clone(),
         source,
-        state_dir: PathBuf::from(config::DEFAULT_STATE_DIR),
+        state_dir,
         ca_file,
     }
     .save(&path)
@@ -242,8 +259,8 @@ fn status(args: &[String]) -> Result<(), String> {
     let opts = Opts::parse(args, &["--config"], &[])?;
     let path = config_path(&opts);
     let cfg = Config::load(&path)?;
-    let spool = spool::Spool::open(&cfg.state_dir.join("spool"), spool::DEFAULT_MAX_BYTES)
-        .map_err(|e| e.to_string())?;
+    // read-only: the running agent may be writing a spool file this very moment
+    let spool = spool::Spool::peek(&cfg.state_dir.join("spool"), spool::DEFAULT_MAX_BYTES);
     let st = state::State::new(&cfg.state_dir);
     println!("authmon-agent {VERSION}");
     println!("config:   {}", path.display());

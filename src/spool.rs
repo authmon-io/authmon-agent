@@ -9,6 +9,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const MAX_EVENTS: usize = 500;
+/// The server refuses a request with more than 1 MiB of messages; stay well below it.
+pub const MAX_BATCH_BYTES: usize = 800 * 1024;
 pub const DEFAULT_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -17,15 +19,44 @@ pub struct Segment {
     pub events: Vec<Event>,
 }
 
+/// What is written to disk; the same JSON as `Segment`, serialised from borrowed events so a failed
+/// write leaves the caller's events where they were.
+#[derive(Serialize)]
+struct SegmentRef<'a> {
+    batch_id: &'a str,
+    events: &'a [Event],
+}
+
+/// How many of the leading events fit in one batch (at least one).
+pub fn batch_len(events: &[Event]) -> usize {
+    let mut bytes = 0;
+    for (i, e) in events.iter().enumerate() {
+        bytes += e.weight();
+        if i >= MAX_EVENTS || (i > 0 && bytes > MAX_BATCH_BYTES) {
+            return i;
+        }
+    }
+    events.len()
+}
+
 pub struct Spool {
     dir: PathBuf,
     max_bytes: u64,
 }
 
 impl Spool {
+    /// For `status`: looks at the spool without touching it (the running agent may be writing a
+    /// file right now, so nothing is created or cleaned up).
+    pub fn peek(dir: &Path, max_bytes: u64) -> Spool {
+        Spool {
+            dir: dir.to_path_buf(),
+            max_bytes,
+        }
+    }
+
+    /// For `run`: creates the directory and removes `.tmp` leftovers of a crash mid-write.
     pub fn open(dir: &Path, max_bytes: u64) -> io::Result<Spool> {
         fs::create_dir_all(dir)?;
-        // leftovers of a crash mid-write
         for entry in fs::read_dir(dir)?.flatten() {
             if entry.path().extension().is_some_and(|e| e == "tmp") {
                 let _ = fs::remove_file(entry.path());
@@ -38,25 +69,27 @@ impl Spool {
     }
 
     /// Writes one segment durably (tmp file, fsync, rename, fsync dir).
-    pub fn write(&self, events: Vec<Event>) -> io::Result<PathBuf> {
-        let segment = Segment {
-            batch_id: random_hex16()?,
+    pub fn write(&self, events: &[Event]) -> io::Result<PathBuf> {
+        let batch_id = random_hex16()?;
+        let segment = SegmentRef {
+            batch_id: &batch_id,
             events,
         };
-        let name = format!(
-            "{:020}-{}.json",
-            crate::timefmt::now_micros(),
-            segment.batch_id
-        );
+        let name = format!("{:020}-{}.json", crate::timefmt::now_micros(), batch_id);
         let path = self.dir.join(&name);
         let tmp = self.dir.join(format!("{name}.tmp"));
-        {
+        let written = (|| -> io::Result<()> {
             let mut f = File::create(&tmp)?;
             f.write_all(&serde_json::to_vec(&segment)?)?;
             f.sync_all()?;
+            fs::rename(&tmp, &path)?;
+            File::open(&self.dir)?.sync_all()
+        })();
+        if let Err(e) = written {
+            // don't leave half a file behind when the disk is full
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
-        fs::rename(&tmp, &path)?;
-        File::open(&self.dir)?.sync_all()?;
         Ok(path)
     }
 
@@ -163,9 +196,9 @@ mod tests {
         let dir = tmpdir("spool");
         let spool = Spool::open(&dir, DEFAULT_MAX_BYTES).unwrap();
         assert!(spool.oldest().is_none());
-        spool.write(vec![ev("a")]).unwrap();
+        spool.write(&[ev("a")]).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
-        spool.write(vec![ev("b")]).unwrap();
+        spool.write(&[ev("b")]).unwrap();
 
         let (path, seg) = spool.oldest().unwrap();
         assert_eq!(seg.events[0].message, "a");
@@ -176,11 +209,39 @@ mod tests {
     }
 
     #[test]
+    fn batches_respect_the_count_and_byte_limits() {
+        let many: Vec<Event> = (0..600).map(|_| ev("x")).collect();
+        assert_eq!(batch_len(&many), MAX_EVENTS);
+
+        let big: Vec<Event> = (0..300).map(|_| ev(&"y".repeat(8000))).collect();
+        let n = batch_len(&big);
+        assert!(n > 1 && n < big.len());
+        assert!(big[..n].iter().map(Event::weight).sum::<usize>() <= MAX_BATCH_BYTES);
+
+        // one event is always a batch of its own
+        assert_eq!(batch_len(&big[..1]), 1);
+        assert_eq!(batch_len(&[]), 0);
+    }
+
+    #[test]
+    fn peek_leaves_the_directory_alone() {
+        let dir = tmpdir("peek");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("0001-abc.json.tmp"), "half a batch").unwrap();
+        let spool = Spool::peek(&dir, DEFAULT_MAX_BYTES);
+        assert!(spool.segments().is_empty());
+        assert!(dir.join("0001-abc.json.tmp").exists());
+        // and a missing directory is just empty
+        assert!(Spool::peek(&dir.join("nope"), 1).segments().is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn cap_drops_oldest_and_bad_files_are_set_aside() {
         let dir = tmpdir("cap");
         let spool = Spool::open(&dir, 150).unwrap();
         for m in ["one", "two", "three"] {
-            spool.write(vec![ev(m)]).unwrap();
+            spool.write(&[ev(m)]).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(spool.enforce_cap() >= 1);

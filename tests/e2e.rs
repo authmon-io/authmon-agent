@@ -259,3 +259,97 @@ fn enroll_then_forward_sshd_lines() {
 
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn enrolling_again_keeps_what_was_set_by_hand() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let url = serve(seen.clone());
+    let dir = tmp("again");
+    let conf = dir.join("agent.conf");
+    std::fs::write(
+        &conf,
+        format!(
+            "url={url}\nhostname=old\nhost_token=amh_oldtoken\nsource=journal\nstate_dir={}\n",
+            dir.join("custom-state").display()
+        ),
+    )
+    .unwrap();
+
+    // like a re-run of the installer: no --url, no --source
+    let out = Command::new(env!("CARGO_BIN_EXE_authmon-agent"))
+        .args([
+            "enroll",
+            "amt_grouptoken_0123456789",
+            "--hostname",
+            "test-host",
+            "--replace",
+        ])
+        .arg("--config")
+        .arg(&conf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let text = std::fs::read_to_string(&conf).unwrap();
+    assert!(text.contains("host_token=amh_hosttoken"), "{text}");
+    assert!(text.contains("source=journal"), "{text}");
+    assert!(text.contains(&format!("url={url}")), "{text}");
+    assert!(text.contains("custom-state"), "{text}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_remote_server_must_be_https() {
+    let dir = tmp("http");
+    let conf = dir.join("agent.conf");
+    let out = Command::new(env!("CARGO_BIN_EXE_authmon-agent"))
+        .args([
+            "enroll",
+            "amt_grouptoken_0123456789",
+            "--url",
+            "http://app.authmon.io",
+        ])
+        .arg("--config")
+        .arg(&conf)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("https://"));
+    assert!(!conf.exists());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn status_leaves_the_spool_alone() {
+    let dir = tmp("status");
+    let conf = dir.join("agent.conf");
+    let spool = dir.join("state/spool");
+    std::fs::create_dir_all(&spool).unwrap();
+    // a batch the running agent is writing right now
+    std::fs::write(spool.join("00000000000000000001-aa.json.tmp"), "{").unwrap();
+    std::fs::write(
+        &conf,
+        format!(
+            "hostname=h\nhost_token=amh_x\nsource=journal\nstate_dir={}\n",
+            dir.join("state").display()
+        ),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_authmon-agent"))
+        .arg("status")
+        .arg("--config")
+        .arg(&conf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(spool.join("00000000000000000001-aa.json.tmp").exists());
+    std::fs::remove_dir_all(dir).ok();
+}

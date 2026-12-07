@@ -34,8 +34,9 @@ name it enrolled with.
    `authmon-agent enroll <group-token>`.
    The agent calls `POST /rest/agent/v1/enroll`; the server creates an
    *agent host* and returns a **host token** (`amh_…`). Only the host token is
-   stored on the machine (`/etc/authmon-agent/agent.conf`, mode 600). The group
-   token is not kept.
+   stored on the machine (`/etc/authmon-agent/agent.conf`, mode 0640, owner
+   `root:authmon-agent` so the unprivileged service user can read it; mode 0600
+   when that group doesn't exist). The group token is not kept.
 2. **Every later request** carries `Authorization: Bearer amh_…`. The server
    stores only a SHA-256 hash of host tokens. A host can be revoked on its own,
    without touching the group token or other hosts.
@@ -56,9 +57,14 @@ TLS 1.2+ (rustls; an optional pinned CA file).
 ```
 → `201 {"host_id": 17, "host_token": "amh_…", "hostname": "web-1", "group_id": 3}`
 
-Errors: `401` wrong token, `422` invalid host name, `409` the host name is
-already enrolled in this group (revoke it first, or pass `"replace": true` to
-re-enroll the same machine, which revokes the old host token).
+Errors: `401` wrong token, `403` the request comes from an address that is not in
+the group's **Allowed senders** (when that list is set), `422` invalid host name,
+`409` the host name is already enrolled in this group. Pass `"replace": true` to
+re-enroll the same machine: that revokes the old host token, but only when the old
+host enrolled **from the same address**. From another address the answer is `409`
+as well (use another `--hostname`, or revoke the old host in the dashboard). A group
+token alone is therefore not enough to revoke another server's token and take over
+its name.
 
 ### `POST /events`
 `Authorization: Bearer amh_…`
@@ -73,8 +79,11 @@ re-enroll the same machine, which revokes the old host token).
 }
 ```
 → `202 {"accepted": 1}` once the events are stored durably (RabbitMQ publisher
-confirms). At most **500 events and 1 MiB** per request. Events whose program
-isn't sshd are dropped and counted in `"dropped"`.
+confirms). At most **500 events and 1 MiB** of messages per request (the agent stays
+under 800 KiB). A message longer than **8,192 bytes** is cut to that length, at a
+character boundary (the agent cuts it first). Events whose program isn't sshd, and
+events that are not objects with a string `program` and `message`, are dropped and
+counted in `"dropped"`; they never cost the rest of the batch.
 
 `batch_id` (32 hex characters, unique per spool segment) makes retries safe: the
 server remembers the batch ids it accepted from a host for 7 days and answers a
@@ -83,9 +92,14 @@ again. This matters because the server does **not** deduplicate events: a
 repeated failed-login line would increase the attempt count and a repeated
 login would show twice.
 
-Errors: `401` unknown or revoked host token (the agent stops and logs that it
-must be enrolled again), `413` too large, `429` rate limited (honour
-`Retry-After`), `5xx` retry later.
+Errors: `401` unknown or revoked host token (the agent logs that it must be enrolled
+again, keeps its spool and tries again every 5 minutes, so a restored token works
+without a restart), `402` the account is at its hard host limit (twice the plan's
+hosts) and this host has no server row yet, so its events would be discarded; `403`
+the address is not in the group's Allowed senders. On `402` and `403` the agent keeps
+the batch, logs the server's message and retries in 5 minutes. `413` too large,
+`429` rate limited (honour `Retry-After`), `5xx` retry later. The same `401`, `402` and
+`403` apply to `/heartbeat`.
 
 ### `POST /heartbeat`
 `Authorization: Bearer amh_…`, body `{"agent_version": "0.1.0"}` → `204`.
@@ -94,8 +108,8 @@ detection exactly like the syslog installer's heartbeat line.
 
 ## Retry and spool
 
-- Events are collected for up to 2 s (or 500 events), then written as one
-  segment file in `/var/lib/authmon-agent/spool/` (JSON, with its `batch_id`),
+- Events are collected for up to 2 s (or a full batch: 500 events or 800 KiB), then
+  written as one or more segment files in `/var/lib/authmon-agent/spool/` (JSON, with its `batch_id`),
   fsynced, and only then is the reader position (journal cursor or file offset)
   saved. A crash between the two can repeat the events of one segment; that is
   the only duplicate case, and it needs a crash at exactly that moment.
@@ -103,6 +117,11 @@ detection exactly like the syslog installer's heartbeat line.
 - On failure it backs off exponentially (1 s doubling to 5 min, with jitter).
 - The spool is capped at 100 MiB; beyond that the oldest segments are dropped
   with a warning.
+- If the spool can't be written (disk full), the events stay in memory and the write
+  is retried every 2 s; the read position does not move. Only past 20,000 buffered
+  events are the oldest dropped, with a warning. `authmon-agent status` only reads
+  the spool; it never creates or removes files there.
+- The server URL must be `https://`; plain `http://` is accepted only for localhost.
 
 ## Server side
 
@@ -116,5 +135,6 @@ The processor needs no changes.
 
 Runs as user `authmon-agent` in the `systemd-journal` and `adm` groups (read
 access to the journal and auth logs), with `NoNewPrivileges`,
-`ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `ReadWritePaths=/var/lib/authmon-agent`,
-`CapabilityBoundingSet=` (none) and a syscall filter.
+`ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `StateDirectory=authmon-agent`
+(mode 0700; the only writable place, `/var/lib/authmon-agent`), `CapabilityBoundingSet=`
+(none) and a syscall filter.
