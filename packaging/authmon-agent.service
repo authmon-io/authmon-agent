@@ -17,6 +17,7 @@ Restart=always
 RestartSec=5
 
 # hardening: the agent only reads logs, writes its state dir and talks HTTPS
+# (keep in step with serviceConfig in nix/module.nix)
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

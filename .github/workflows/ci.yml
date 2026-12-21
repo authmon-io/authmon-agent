@@ -16,3 +16,11 @@ jobs:
       - run: cargo test
       - name: shell scripts
         run: sh -n packaging/install.sh && shellcheck packaging/install.sh
+
+  nix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # enables KVM, which the NixOS VM test needs
+      - uses: cachix/install-nix-action@v31
+      - run: nix flake check --print-build-logs

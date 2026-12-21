@@ -133,6 +133,7 @@ in
           else
             "${lib.getExe cfg.package} run --config ${lib.escapeShellArg cfg.configFile}";
 
+        # Hardening: keep in step with packaging/authmon-agent.service.
         NoNewPrivileges = true;
         CapabilityBoundingSet = "";
         AmbientCapabilities = "";

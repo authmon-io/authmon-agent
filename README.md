@@ -16,6 +16,9 @@ Prefer not to install anything? Authmon also accepts plain syslog forwarding.
 
 ## Install
 
+> **Note:** the first release is not published yet, so the download links below do not work
+> yet. Until then, [build from source](#build) or use the [NixOS](#nixos) flake.
+
 In the Authmon dashboard, open your group and choose **Connect**. Copy the
 group token (`amt_…`), then on the server:
 
@@ -52,6 +55,39 @@ package, enroll the server and start the service:
 echo amt_your_group_token | sudo authmon-agent enroll -
 sudo systemctl enable --now authmon-agent
 ```
+
+## NixOS
+
+The repository is a flake with a package and a NixOS module:
+
+```nix
+{
+  inputs.authmon-agent.url = "github:authmon-io/authmon-agent";
+
+  outputs = { nixpkgs, authmon-agent, ... }: {
+    nixosConfigurations.web-1 = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        authmon-agent.nixosModules.default
+        { services.authmon-agent.enable = true; }
+      ];
+    };
+  };
+}
+```
+
+After `nixos-rebuild switch`, enroll the server once:
+
+```sh
+echo amt_your_group_token | sudo authmon-agent enroll -
+sudo systemctl restart authmon-agent
+```
+
+To manage the per-host token as a secret instead (sops-nix, agenix), set
+`services.authmon-agent.tokenFile` to a file that holds the `amh_...` token. The module then
+writes the configuration at start, and `configFile` is ignored. The other options are
+`url`, `hostname`, `source` and `caFile`; see [`nix/module.nix`](nix/module.nix).
 
 ## Usage
 
