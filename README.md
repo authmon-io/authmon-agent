@@ -16,9 +16,6 @@ Prefer not to install anything? Authmon also accepts plain syslog forwarding.
 
 ## Install
 
-> **Note:** the first release is not published yet, so the download links below do not work
-> yet. Until then, [build from source](#build) or use the [NixOS](#nixos) flake.
-
 In the Authmon dashboard, open your group and choose **Connect**. Copy the
 group token (`amt_…`), then on the server:
 
