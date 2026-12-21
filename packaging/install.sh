@@ -2,7 +2,7 @@
 # Installs authmon-agent from the GitHub release, enrolls this server and
 # starts the service.
 #
-#   curl -fsSL https://github.com/michaelb87/authmon-agent/releases/latest/download/install.sh \
+#   curl -fsSL https://github.com/authmon-io/authmon-agent/releases/latest/download/install.sh \
 #     | sudo sh -s -- <group-token>
 #
 # Env: AUTHMON_URL (default https://app.authmon.io), AUTHMON_AGENT_VERSION
@@ -18,9 +18,9 @@ set -eu
 TOKEN="${1:-${AUTHMON_GROUP_TOKEN:-}}"
 VERSION="${AUTHMON_AGENT_VERSION:-latest}"
 if [ "$VERSION" = latest ]; then
-  BASE="${AUTHMON_AGENT_BASE:-https://github.com/michaelb87/authmon-agent/releases/latest/download}"
+  BASE="${AUTHMON_AGENT_BASE:-https://github.com/authmon-io/authmon-agent/releases/latest/download}"
 else
-  BASE="${AUTHMON_AGENT_BASE:-https://github.com/michaelb87/authmon-agent/releases/download/v$VERSION}"
+  BASE="${AUTHMON_AGENT_BASE:-https://github.com/authmon-io/authmon-agent/releases/download/v$VERSION}"
 fi
 
 die() { echo "authmon-agent install: $*" >&2; exit 1; }
@@ -50,7 +50,7 @@ fetch "$BASE/SHA256SUMS" "$TMP/SHA256SUMS"
 # file was made by this repository's release workflow (keyless, via Sigstore): needs `cosign`.
 if command -v cosign >/dev/null 2>&1 && fetch "$BASE/SHA256SUMS.sigstore.json" "$TMP/SHA256SUMS.sigstore.json" 2>/dev/null; then
   cosign verify-blob --bundle "$TMP/SHA256SUMS.sigstore.json" \
-    --certificate-identity-regexp '^https://github\.com/michaelb87/authmon-agent/\.github/workflows/release\.yml@refs/tags/v' \
+    --certificate-identity-regexp '^https://github\.com/authmon-io/authmon-agent/\.github/workflows/release\.yml@refs/tags/v' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     "$TMP/SHA256SUMS" >/dev/null 2>&1 \
     || die "the release signature does not verify, not installing"

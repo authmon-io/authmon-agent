@@ -20,7 +20,7 @@ In the Authmon dashboard, open your group and choose **Connect**. Copy the
 group token (`amt_…`), then on the server:
 
 ```sh
-curl -fsSL https://github.com/michaelb87/authmon-agent/releases/latest/download/install.sh \
+curl -fsSL https://github.com/authmon-io/authmon-agent/releases/latest/download/install.sh \
   | sudo sh -s -- amt_your_group_token
 ```
 
@@ -39,13 +39,13 @@ To check a release by hand: download `SHA256SUMS` and `SHA256SUMS.sigstore.json`
 
 ```sh
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/michaelb87/authmon-agent/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity-regexp '^https://github\.com/authmon-io/authmon-agent/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
 Packages are available too: `.deb` and `.rpm` on the
-[releases page](https://github.com/michaelb87/authmon-agent/releases). After installing a
+[releases page](https://github.com/authmon-io/authmon-agent/releases). After installing a
 package, enroll the server and start the service:
 
 ```sh

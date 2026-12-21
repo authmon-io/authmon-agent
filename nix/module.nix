@@ -109,7 +109,7 @@ in
 
     systemd.services.authmon-agent = {
       description = "Authmon agent (forwards sshd login events)";
-      documentation = [ "https://github.com/michaelb87/authmon-agent" ];
+      documentation = [ "https://github.com/authmon-io/authmon-agent" ];
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];

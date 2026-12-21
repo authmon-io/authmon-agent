@@ -1,6 +1,6 @@
 [Unit]
 Description=Authmon agent (forwards sshd login events)
-Documentation=https://github.com/michaelb87/authmon-agent
+Documentation=https://github.com/authmon-io/authmon-agent
 After=network-online.target
 Wants=network-online.target
 
